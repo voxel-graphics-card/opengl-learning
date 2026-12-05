@@ -1,3 +1,5 @@
+.build.bat
+.power_builder.conf
 # Build output
 /bin/
 /build/
