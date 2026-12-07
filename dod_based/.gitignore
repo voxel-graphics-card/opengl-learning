@@ -1,0 +1,24 @@
+# Build output
+/bin/
+/build/
+/build-*/
+/obj/
+*.o
+*.obj
+*.d
+*.exe
+*.pdb
+*.ilk
+*.log
+*.tmp
+
+# Editor/OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Local runtime files
+/imgui.ini
+/compilation.log

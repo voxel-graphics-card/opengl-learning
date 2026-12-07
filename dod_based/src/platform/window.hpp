@@ -4,7 +4,7 @@
 #include <glad/gl.h>
 #include <GLFW/glfw3.h>
 
-#include "input/keyboard.hpp"
+#include "input/input.hpp"
 
 // DOD: window is plain state; lifecycle/input systems operate on it.
 namespace platform::window {
@@ -18,7 +18,7 @@ struct State {
     int areaY{0};
     int areaW{0};
     int areaH{0};
-    input::keyboard::State keyboard{};
+    input::State input{};
 };
 
 [[nodiscard]] auto create(State &window, int width, int height, const char *title) -> bool;

@@ -93,7 +93,7 @@ void glfw_callback(GLFWwindow *window, int key, int scancode, int action, int mo
         return;
     }
 
-    handle_event(currentWindow->keyboard, key, scancode, action, mods);
+    handle_event(currentWindow->input.keyboard, key, scancode, action, mods);
 }
 
 }  // namespace input::keyboard

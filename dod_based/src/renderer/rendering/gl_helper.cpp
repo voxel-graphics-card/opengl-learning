@@ -1,10 +1,5 @@
 #include "gl_helper.hpp"
 #include "../../core/logging/logger.hpp"
-#include "../buffers/buffer_layout.hpp"
-#include <array>
-#include <cstddef>
-#include <glad/gl.h>
-#include <string_view>
 
 namespace GLHelper {
 

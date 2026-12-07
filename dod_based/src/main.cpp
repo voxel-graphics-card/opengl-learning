@@ -100,56 +100,46 @@ auto main() -> int {
         glm::vec3 baseScale{1.0F, 1.0F, 1.0F};
         glm::vec3 pulseScale{1.5F, 1.5F, 1.5F};
 
-        std::vector<MeshVertex> animatedVertices;
-        animatedVertices.reserve(Vertices.size());
-
         debug_ui_config debug_config{};
 
         ui::gui::Config config{};
         config.window = platform::window::native(window);
 
-        double now = 0.0F, elapsed = 0.0f;
-        double last_frame_time = 0.0F;
+        double now = 0.0F;
         (void)ui::gui::init(gui, config, false);
-        input::keyboard::State &keyboard = window.keyboard;
+        input::State &inputState = window.input;
+
+        std::vector<renderer::frame::RenderItem> renderItems{
+            {.mesh = &rectangle, .shader = &shader, .model = glm::mat4(1.0F)},
+        };
 
         while (true) {
             if (platform::window::should_close(window)) {
                 break;
             }
 
+            input::begin_frame(inputState);
             platform::window::poll_events(window);
 
-            if (input::keyboard::pressed(keyboard, GLFW_KEY_ESCAPE)) {
+            if (input::keyboard::pressed(inputState.keyboard, GLFW_KEY_ESCAPE)) {
                 platform::window::request_close(window);
-            } else if (input::keyboard::pressed(keyboard, GLFW_KEY_G)) {
+            } else if (input::keyboard::pressed(inputState.keyboard, GLFW_KEY_G)) {
                 ui::gui::set_visible(gui, !ui::gui::visible(gui));
             }
 
             now = glfwGetTime();
-            elapsed = last_frame_time - now;
 
-            double pulse = (std::sin(now) + 1.0F) * 0.5F;
-            glm::vec3 currentScale = glm::mix(baseScale, pulseScale, static_cast<float>(pulse));
-
-            animatedVertices.clear();
-            for (const auto &v : Vertices) {
-                animatedVertices.push_back({.Position = v.Position * currentScale,
-                                            .Color = v.Color /* , .Normal=v.Normal */});
-            }
-
-            renderer::mesh::update_vertices(rectangle, animatedVertices);
+            const double pulse = (std::sin(now) + 1.0F) * 0.5F;
+            const glm::vec3 currentScale =
+                glm::mix(baseScale, pulseScale, static_cast<float>(pulse));
+            renderItems.at(0).model = glm::scale(glm::mat4(1.0F), currentScale);
 
             renderer::frame::clear(GL_COLOR_BUFFER_BIT, GL_DEPTH_BUFFER_BIT);
-
-            // renderer::shader::set_mat4(shader, "uMVP", glm::mat4(1.0F));
-            renderer::frame::draw(rectangle, shader);
+            renderer::frame::draw_items(renderItems);
             ui::gui::render(gui, testFrame, debug_config);
 
-            input::keyboard::end_frame(keyboard);
-
+            input::end_frame(inputState);
             platform::window::swap_buffers(window);
-            last_frame_time = now;
         }
         ui::gui::shutdown(gui);
         renderer::mesh::destroy(rectangle);

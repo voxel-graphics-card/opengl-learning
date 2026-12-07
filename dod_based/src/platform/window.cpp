@@ -86,7 +86,7 @@ auto create(State &window, int width, int height, const char *title) -> bool {
 
     glfwSetWindowUserPointer(window.handle, &window);
     glfwSetFramebufferSizeCallback(window.handle, framebuffer_size_callback);
-    glfwSetKeyCallback(window.handle, input::keyboard::glfw_callback);
+    glfwSetKeyCallback(window.handle, input::glfw_key_callback);
 
     return true;
 }

@@ -35,6 +35,10 @@ compile_commands.json
 Testing/
 .cache/
 
+# Local runtime files
+/imgui.ini
+
+
 # IDE and editor files
 .vscode/
 .idea/

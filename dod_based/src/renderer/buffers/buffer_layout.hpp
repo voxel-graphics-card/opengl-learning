@@ -1,9 +1,9 @@
 #pragma once
 
-#include <cstddef>
 #include <glad/gl.h>
 #include <string>
 #include <vector>
+#include <initializer_list>
 #include <utility>
 
 struct BufferElement {
