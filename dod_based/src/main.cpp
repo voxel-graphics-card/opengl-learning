@@ -11,11 +11,15 @@
 #include "renderer/mesh/mesh.hpp"
 #include "renderer/mesh/vertex.hpp"
 #include "renderer/rendering/renderer.hpp"
+#include "renderer/rendering/to_string.hpp"
+#include "renderer/scene/to_string.hpp"
+#include "renderer/scene/transform.hpp"
 #include "renderer/shader/shader.hpp"
 
-#include <cmath>
+#include <cstddef>
 #include <exception>
 #include <iostream>
+#include <string>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -97,8 +101,9 @@ auto main() -> int {
 
         // glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
 
-        glm::vec3 baseScale{1.0F, 1.0F, 1.0F};
-        glm::vec3 pulseScale{1.5F, 1.5F, 1.5F};
+        std::vector<renderer::scene::Transform> transforms{
+            {.position = glm::vec3{0.0F}, .scale = glm::vec3{1.0F}},
+        };
 
         debug_ui_config debug_config{};
 
@@ -107,11 +112,18 @@ auto main() -> int {
 
         double now = 0.0F;
         (void)ui::gui::init(gui, config, false);
+        // input reference
         input::State &inputState = window.input;
 
         std::vector<renderer::frame::RenderItem> renderItems{
             {.mesh = &rectangle, .shader = &shader, .model = glm::mat4(1.0F)},
         };
+
+        KTRACE("Initial {}", transforms.at(0));
+        KTRACE("Initial {}", renderItems.at(0));
+
+        std::string transformText;
+        std::string itemText;
 
         while (true) {
             if (platform::window::should_close(window)) {
@@ -129,15 +141,22 @@ auto main() -> int {
 
             now = glfwGetTime();
 
-            const double pulse = (std::sin(now) + 1.0F) * 0.5F;
-            const glm::vec3 currentScale =
-                glm::mix(baseScale, pulseScale, static_cast<float>(pulse));
-            renderItems.at(0).model = glm::scale(glm::mat4(1.0F), currentScale);
+            renderer::scene::update_pulse(transforms, now, 1.0F, 1.5F);
+            for (std::size_t i = 0; i < renderItems.size(); ++i) {
+                renderItems.at(i).model = renderer::scene::matrix(transforms.at(i));
+            }
+
+            if (ui::gui::visible(gui)) {
+                transformText = renderer::scene::to_string(transforms.at(0));
+                itemText = renderer::frame::to_string(renderItems.at(0));
+                debug_config.transformText = transformText;
+                debug_config.itemText = itemText;
+            }
 
             renderer::frame::clear(GL_COLOR_BUFFER_BIT, GL_DEPTH_BUFFER_BIT);
             renderer::frame::draw_items(renderItems);
             ui::gui::render(gui, testFrame, debug_config);
-
+            
             input::end_frame(inputState);
             platform::window::swap_buffers(window);
         }

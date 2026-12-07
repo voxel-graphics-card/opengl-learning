@@ -38,6 +38,6 @@ void handle_event(State &state, int key, int scancode, int action, int mods) noe
 void end_frame(State &state) noexcept;
 
 // GLFW key callback adapter. Expects glfwSetWindowUserPointer(window, WindowState*).
-void glfw_callback(GLFWwindow *window, int key, int scancode, int action, int mods);
+// void glfw_callback(GLFWwindow *window, int key, int scancode, int action, int mods);
 
 }  // namespace input::keyboard

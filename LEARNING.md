@@ -434,4 +434,99 @@ The vector tests are split across that boundary. `tests/vector3_test.cpp` is on
 `vector2_test.cpp` and `vector4_test.cpp` were never committed. All three current
 versions are still in a stash.
 
-`LEARNING.md` itself is gitignored.
+`LEARNING.md` itself was meant to be gitignored, but it was committed on the
+`dod-branch` DOD fork in `176d4c0` along with `dod_based/bin/test`.
+
+---
+
+# Part 11 -- DOD fork: input
+
+The DOD experiments live on `dod-branch` / `origin/dod-branch`, rooted at `dod_based/`.
+
+## Callback vs polling
+
+GLFW callbacks are delivered during `glfwPollEvents()`. A fast tap can produce
+`GLFW_PRESS` **and** `GLFW_RELEASE` inside the same poll. If input only stores the
+final "current" state, that tap disappears:
+
+```
+previous = 0
+press callback    -> current = 1
+release callback  -> current = 0
+end of frame      -> pressed = current & ~previous = 0   // lost
+```
+
+So the fork stays callback-driven and **latches edges when the event arrives**:
+
+- `held` set on press, reset on release
+- `pressed` set only on the transition up -> down
+- `released` set only on the transition down -> up
+- `end_frame` clears `pressed`/`released` only
+
+`current` + `previous` bitsets would be the smaller state, but only if input is
+sampled once per frame with `glfwGetKey()`. With callbacks, latches avoid the lost tap.
+
+## Layout
+
+`input::State` owns `keyboard::State`. `platform::window::State` owns `input::State`.
+The window user pointer is the window, so the GLFW adapter reaches input through it:
+
+```
+glfw_key_callback -> window::State* -> window.input.keyboard
+```
+
+`begin_frame` is an explicit no-op boundary for callback mode; `end_frame` is where
+one-frame edges die. Keeping both makes the frame order visible in `main.cpp`.
+
+Gotcha: `keyboard::glfw_callback` is now redundant with `input::glfw_key_callback`.
+It was kept and patched to the new path only so the build stayed green.
+
+---
+
+# Part 12 -- DOD fork: render items and transforms
+
+## Render items
+
+`renderer::frame::RenderItem` is plain data:
+
+```cpp
+struct RenderItem {
+    const mesh::Mesh *mesh{nullptr};
+    shader::Program *shader{nullptr};  // non-const: uniform cache is written
+    glm::mat4 model{1.0F};
+};
+```
+
+`draw_items(std::span<const RenderItem>)` is the system. It loops and calls
+`draw(item)`, which sets `uModel` and issues the draw. The vertex shader now applies
+`uModel`, so animation no longer rewrites vertex positions on the CPU.
+
+Why the shader pointer is non-const: `set_mat4` fills `uniformLocationCache`.
+
+## Transforms as data (step 1)
+
+`renderer::scene::Transform` holds `position` + `scale` and is stored in a contiguous
+`std::vector`. Two systems operate on it:
+
+- `update_pulse(span<Transform>, time, min, max)` writes uniform scale
+- `matrix(transform)` converts one record to the value the renderer consumes
+
+The frame loop now does:
+
+```
+update_pulse(transforms, time)
+for each render item: item.model = matrix(transforms[i])
+draw_items(renderItems)
+```
+
+`matrix` is `translate * scale`, so scale happens around the transform's origin and
+then the whole thing is moved. Swapping the order changes the result.
+
+`std::lerp` for the pulse lives in `<cmath>` (C++20). `std::sin` is there too, which is
+why `main.cpp` no longer needs its own `<cmath>` include.
+
+Acceptance for this step: same pulsing quad, mesh data untouched per frame, and
+`DYNA rebuild` passes.
+
+Next: build render items from the transform array (`build_render_items`), then add a
+second transform/item so iteration is actually exercised.

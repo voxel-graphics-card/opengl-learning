@@ -7,6 +7,17 @@ void testFrame(debug_ui_config &config) {
 
     ImGui::TextUnformatted("This is some useful unformatted text.");    // Display some text (you can use a format strings too)
 
+    if (!config.transformText.empty()) {
+        ImGui::Separator();
+        ImGui::TextUnformatted(config.transformText.data(),
+                               config.transformText.data() + config.transformText.size());
+    }
+
+    if (!config.itemText.empty()) {
+        ImGui::TextUnformatted(config.itemText.data(),
+                               config.itemText.data() + config.itemText.size());
+    }
+
     ImGui::SliderFloat("font_size", &config.font_scale, 1.0f, 10.0f);
 
     ImGui::SetWindowFontScale(config.font_scale);

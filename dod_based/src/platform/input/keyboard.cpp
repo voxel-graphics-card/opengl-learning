@@ -86,7 +86,7 @@ void end_frame(State &state) noexcept {
     state.lastKeyPressed = GLFW_KEY_UNKNOWN;
 }
 
-void glfw_callback(GLFWwindow *window, int key, int scancode, int action, int mods) {
+/* void glfw_callback(GLFWwindow *window, int key, int scancode, int action, int mods) {
     auto *currentWindow = static_cast<platform::window::State *>(glfwGetWindowUserPointer(window));
     if (currentWindow == nullptr) {
         KWARN("GLFW window user pointer is null in keyboard glfw_callback");
@@ -94,6 +94,6 @@ void glfw_callback(GLFWwindow *window, int key, int scancode, int action, int mo
     }
 
     handle_event(currentWindow->input.keyboard, key, scancode, action, mods);
-}
+} */
 
 }  // namespace input::keyboard

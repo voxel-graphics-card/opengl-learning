@@ -5,6 +5,7 @@
 
 namespace input {
 
+// A big fat lie.
 void begin_frame(State & /*state*/) noexcept {
     // Callback-driven keyboard input: edges are latched in glfw_key_callback.
 }
