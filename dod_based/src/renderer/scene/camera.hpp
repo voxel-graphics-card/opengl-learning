@@ -8,10 +8,10 @@
 namespace renderer::scene {
 
 struct Camera {
-    glm::vec3 position{1.8F, 1.5F, 2.8F};
+    glm::vec3 position{0.11F, 0.0F, 3.73F};
     glm::vec3 up{0.0F, 1.0F, 0.0F};
-    float yaw{0.571F};     // radians, 0 looks toward -Z
-    float pitch{-0.424F};  // radians, positive looks up
+    float yaw{0.0F};     // radians, 0 looks toward -Z
+    float pitch{0.00F};  // radians, positive looks up
     float fovDegrees{45.0F};
     float nearPlane{0.1F};
     float farPlane{100.0F};

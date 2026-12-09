@@ -3,8 +3,9 @@
 #include <cstddef>
 #include <vector>
 
+#include "../light/light.hpp"
 #include "../rendering/renderer.hpp"
-#include "../texture/texture.hpp"
+#include "../resources/store.hpp"
 #include "camera.hpp"
 #include "transform.hpp"
 
@@ -12,15 +13,12 @@
 namespace renderer::scene {
 
 struct Scene {
-    std::vector<mesh::Mesh> meshes{};
-    std::vector<shader::Program> shaders{};
-    std::vector<texture::Texture> textures{};
+    resources::Store store{};
+    std::vector<light::Light> lights{};
     std::vector<Transform> transforms{};
     std::vector<frame::RenderItem> renderItems{};
 
     Camera camera{};
-    std::size_t meshIndex{0};
-    std::size_t shaderIndex{0};
     float spinSpeed{0.8F};
 };
 

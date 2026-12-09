@@ -24,7 +24,7 @@ void set_log_level() {
 #ifdef NDEBUG
     Log::setLevel(Log::Level::Info);
 #else
-    Log::setLevel(Log::Level::Trace);
+    Log::setLevel(Log::Level::Debug);
 #endif
 }
 
@@ -201,7 +201,7 @@ auto main() -> int {
         }
 
         teardown(gui, scene, window);
-        KINFO("Application stopped after {:.3} seconds", elapsedTime);
+        KINFO("Application stopped after {:.2} seconds", elapsedTime);
     } catch (const std::exception &error) {
         teardown(gui, scene, window);
         KERROR("Error: {}", error.what());

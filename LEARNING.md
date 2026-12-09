@@ -1028,3 +1028,401 @@ camera.moveSpeed = clamp(moveSpeed * pow(1.15, scrollY), 0.5F, 50.0F);
 
 Continue from here: shadow mapping, a floor/grid for depth cues, or a simple
 PBR/lighting pass would all build naturally on this camera.
+
+---
+
+# Part 17 -- DOD fork: key + fill + Blinn-Phong specular
+
+The single ambient+diffuse term from Part 15 becomes two directional lights plus a
+specular highlight. Normals, light directions, and the view direction are all in
+**world space**, so the math is consistent regardless of the model matrix.
+
+## World position varying
+
+The specular half-vector needs the fragment's world position, so the vertex stage
+passes one more value out at location 3 (0=color, 1=normal, 2=uv):
+
+```glsl
+layout (location = 3) out vec3 v3_outWorldPosition;
+// ...
+v3_outWorldPosition = worldPosition.xyz;
+```
+
+and the fragment stage reads it back:
+
+```glsl
+layout (location = 3) in vec3 v3_inWorldPosition;
+uniform vec3 uCameraPosition;
+```
+
+## Two-light model
+
+```glsl
+vec3 keyDir  = normalize(vec3(0.5, 0.5, 0.7));   // warm, above/front
+vec3 fillDir = normalize(vec3(-0.7, 0.3, -0.3)); // cool, opposite side
+
+const vec3 keyColor  = vec3(1.00, 0.97, 0.90);
+const vec3 fillColor = vec3(0.30, 0.42, 0.60);
+const float ambient = 0.12;
+
+float keyDiffuse  = max(dot(normal, keyDir), 0.0);
+float fillDiffuse = max(dot(normal, fillDir), 0.0);
+```
+
+A directional light has no position; only its direction matters. `max(dot, 0)`
+clamps the terminator so faces turned away from a light get nothing from it. The
+key dominates and stays warm, the fill is dimmer and cool, and `ambient` keeps the
+shadowed side from going black.
+
+## Blinn-Phong specular (key only)
+
+```glsl
+vec3 viewDir  = normalize(uCameraPosition - v3_inWorldPosition);
+vec3 halfway  = normalize(keyDir + viewDir);
+float spec = pow(max(dot(normal, halfway), 0.0), 24.0) * 0.5;
+```
+
+Blinn-Phong replaces the reflection vector with the **half-vector** between the
+light and the view direction, which is cheaper and gives a slightly broader
+highlight than classic Phong. `shininess = 24` keeps the spot wide enough to read
+from the level FPS camera (at 64 it was nearly invisible head-on), and a strength
+of `0.5` makes it visible on the checker's dark cells.
+
+## Combining
+
+```glsl
+vec3 albedo = texture(uTexture, v2_inUV).rgb * v3_inColor;
+vec3 lit = albedo * (ambient + keyDiffuse * keyColor + fillDiffuse * fillColor)
+         + spec * keyColor;
+```
+
+The diffuse terms are modulated by the albedo; the **specular term is added
+un-tinted by the albedo** (`spec * keyColor`), because a dielectric's highlight
+takes the light's color, not the surface's. That is why the highlight shows on
+dark checker cells instead of vanishing.
+
+## C++ plumbing
+
+- `shader::set_vec3(Program&, name, const glm::vec3&)` wraps `glUniform3fv`
+  alongside the existing `set_vec2/vec4`.
+- `renderer::draw` / `draw_items` gained a `const glm::vec3 &cameraPosition`
+  parameter and set `uCameraPosition` next to `uNormalMatrix`.
+- `scene::draw` passes `scene.camera.position`; `main.cpp` needed no change.
+
+The uniform-location cache keeps the per-item `uCameraPosition` update cheap, and
+passing the value explicitly keeps the renderer independent of the camera struct.
+
+## Verification
+
+- `DYNA rebuild` clean, no warnings.
+- 3s smoke exits `124` with **no `Uniform not found: uCameraPosition`**.
+- Screenshots at two spin times: warm key on the lit faces, cool fill on the
+  opposite side, and a specular highlight that tracks the camera as the cube
+  rotates.
+
+## Deliberately deferred
+
+- Lights are compile-time shader constants; multiple light structs, per-light
+  color/intensity uniforms, and point/spot lights come later.
+- Specular ignores the fill light (keep the highlight single and clean).
+- No roughness/metallic/PBR yet -- that is the natural successor to this term.
+
+---
+
+# Part 18 -- DOD fork: material and light systems
+
+Part 17 hard-coded the key/fill lights and the surface response in
+`fragment.frag`. This part turns both into **data**: a `Material` and a small
+array of `Light`s live in the scene and are uploaded as uniforms.
+
+## Material is plain data
+
+```cpp
+struct Material {
+    std::size_t textureIndex{0};
+    glm::vec3 tint{1.0F};          // multiplied with the sampled texture
+    glm::vec3 ambient{0.12F};      // ambient light color
+    float shininess{24.0F};        // Blinn-Phong exponent
+    float specularStrength{0.5F};  // scales the highlight
+};
+```
+
+The material owns the **texture index** now. A `RenderItem` points at a material
+(`meshIndex`, `shaderIndex`, `materialIndex`, `model`), and the material points at
+a texture. That is the usual chain: draw command -> material -> texture.
+
+The renderer uploads the non-texture fields as `uAlbedoTint`, `uAmbientColor`,
+`uShininess`, and `uSpecularStrength`, which replaces the shader constants from
+Part 17.
+
+## Light is plain data too
+
+```cpp
+inline constexpr int MAX_LIGHTS = 4;
+
+enum class Type : std::uint8_t { Directional, Point };
+
+struct Light {
+    Type type{Type::Directional};
+    glm::vec3 position{0.0F};                  // point lights only
+    glm::vec3 direction{-0.5F, -0.5F, -0.7F};  // direction the rays travel
+    glm::vec3 color{1.0F};
+    float intensity{1.0F};
+};
+```
+
+`direction` is the direction the **rays travel**, not the direction to the light.
+The shader turns it into a light vector with `normalize(-direction)`. Documenting
+that once avoids the classic sign flip when adding lights later.
+
+`MAX_LIGHTS` is duplicated as `const int MAX_LIGHTS = 4;` in the shader (GLSL
+cannot read a C++ constant); the two must stay in sync.
+
+## Uniform struct array
+
+GLSL supports arrays of structs directly:
+
+```glsl
+struct Light {
+    int type;        // 0 = directional, 1 = point
+    vec3 position;
+    vec3 direction;
+    vec3 color;
+    float intensity;
+};
+
+uniform int uLightCount;
+uniform Light uLights[MAX_LIGHTS];
+```
+
+Each field is set by name, e.g. `uLights[0].color`. The renderer builds the name
+with `std::format("uLights[{}].{}", index, field)` and reuses the uniform-location
+cache, so this stays cheap. Because the shader loops to the **uniform**
+`uLightCount`, the compiler keeps every array element active and there are no
+"uniform not found" warnings for unused slots.
+
+Only `uLightCount` lights are uploaded; the renderer clamps to `MAX_LIGHTS` so a
+longer vector can never index past the shader array.
+
+## One light loop, two light types
+
+```glsl
+vec3 toLight;
+float attenuation = 1.0;
+if (light.type == 1) {
+    vec3 offset = light.position - v3_inWorldPosition;
+    float dist = length(offset);
+    toLight = offset / max(dist, 1.0e-4);
+    attenuation = 1.0 / (1.0 + 0.09 * dist + 0.032 * dist * dist);
+} else {
+    toLight = normalize(-light.direction);
+}
+```
+
+Directional lights have no falloff; point lights use the standard inverse
+quadratic `1 / (1 + a*d + b*d^2)` with `(0.09, 0.032)`. The `max(dist, 1e-4)`
+guards the normalize at the light's exact position.
+
+Both types then share the same diffuse + Blinn-Phong specular term:
+
+```glsl
+vec3 radiance = light.color * light.intensity * attenuation;
+result += albedo * max(dot(normal, toLight), 0.0) * radiance;
+
+vec3 halfSum = toLight + viewDir;
+if (dot(halfSum, halfSum) > 0.0) {
+    vec3 halfway = normalize(halfSum);
+    float spec = pow(max(dot(normal, halfway), 0.0), uShininess);
+    result += spec * uSpecularStrength * radiance;
+}
+```
+
+Diffuse is tinted by the albedo; specular is not. The `dot(halfSum, halfSum)`
+check skips the highlight when the light and view vectors cancel exactly, which
+would otherwise normalize a zero vector into NaNs.
+
+## Bundling the draw inputs
+
+Adding materials and lights pushed `draw` past a comfortable parameter count, so
+the renderer now takes one struct:
+
+```cpp
+struct Resources {
+    std::span<const mesh::Mesh> meshes{};
+    std::span<shader::Program> shaders{};
+    std::span<const material::Material> materials{};
+    std::span<const texture::Texture> textures{};
+    std::span<const light::Light> lights{};
+};
+
+void draw(const RenderItem &item, const Resources &resources,
+          const glm::mat4 &viewProjection, const glm::vec3 &cameraPosition);
+```
+
+`scene::draw` just builds the spans from the scene vectors. The renderer remains a
+stateless system; `Resources` is a view over data it does not own.
+
+## Default scene data
+
+```cpp
+scene.materials = {{.textureIndex = 0, .tint = {1}, .ambient = {0.12},
+                    .shininess = 24.0F, .specularStrength = 0.5F}};
+
+scene.lights = {
+    // warm key (directional), cool fill (directional), warm point accent
+    {Directional, normalize({-0.5, -0.5, -0.7}), {1.00, 0.97, 0.90}, 1.0},
+    {Directional, normalize({ 0.7, -0.3,  0.3}), {0.30, 0.42, 0.60}, 1.0},
+    {Point,       position {1.8, 2.2, 1.2},      {1.00, 0.75, 0.45}, 0.7},
+};
+```
+
+The directional directions are the **negatives** of Part 17's light vectors, since
+the struct stores travel direction. The point accent is kept dim (`0.7`) so it
+adds falloff without washing out the key/fill contrast.
+
+## Verification
+
+- `DYNA rebuild` clean, no warnings.
+- 3s smoke exits `124`, shader links, **no missing uniforms** (all material and
+  `uLights[i].*` locations resolve), and logs `Scene materials: 1, lights: 3`.
+- Screenshots at two spin times show the warm key, cool fill, and a soft warm
+  falloff from the point light; the highlight still tracks the camera.
+
+## Deliberately deferred
+
+- Light uniforms are re-uploaded per render item. Fine for one object; move them
+  to a "bind shader once, upload lights once" pass when draw counts grow.
+- No GUI editing yet -- the debug panel still shows transform/item/camera only.
+- No `.mtl`/material asset loading, no per-material shaders, no spot lights, and
+  still no shadows or PBR.
+
+---
+
+# Part 19 -- DOD fork: resource store
+
+Until now `Scene` owned four separate vectors and `scene::create` did all the
+loading inline. That works for one cube, but there was no answer to "do I already
+have this shader/mesh/texture loaded?". The resource store answers that in one
+place.
+
+## The store is still plain data
+
+```cpp
+inline constexpr std::size_t INVALID_INDEX = static_cast<std::size_t>(-1);
+
+struct Store {
+    std::vector<shader::Program> shaders{};
+    std::vector<mesh::Mesh> meshes{};
+    std::vector<texture::Texture> textures{};
+    std::vector<material::Material> materials{};
+
+    std::unordered_map<std::string, std::size_t> shaderKeys{};
+    std::unordered_map<std::string, std::size_t> meshKeys{};
+    std::unordered_map<std::string, std::size_t> textureKeys{};
+    std::unordered_map<std::string, std::size_t> materialKeys{};
+};
+```
+
+Typed arrays hold the resources; the maps turn a path/name into an index. Lights
+stay in `Scene` -- they are cheap per-frame data, not GPU assets.
+
+## Free functions, index handles
+
+```cpp
+auto load_shader(Store&, const char *vertexPath, const char *fragmentPath) -> std::size_t;
+auto load_mesh(Store&, const char *path) -> std::size_t;
+auto create_texture(Store&, std::string_view name,
+                    std::span<const unsigned char> pixels, int width, int height) -> std::size_t;
+auto create_material(Store&, std::string_view name, const material::Material&) -> std::size_t;
+void destroy(Store&) noexcept;
+```
+
+Every loader follows the same shape:
+
+1. Build the cache key.
+2. If the key exists, return the stored index.
+3. Otherwise create the resource, push it, record `index = size() - 1`, cache it.
+
+Failure returns `INVALID_INDEX` instead of a half-valid object. Shaders are keyed
+by the vertex/fragment pair (`"vertex|fragment"`), assets by path, materials and
+textures by name.
+
+Indices are deliberate: `std::vector` reallocation would invalidate pointers, but
+an index stays valid as long as resources are only appended (which is all the
+store allows today).
+
+`create_material` validates that the referenced texture already exists, so a
+typo cannot produce a material that points past the texture array:
+
+```cpp
+if (mat.textureIndex >= store.textures.size()) {
+    KERROR("Resource creation failed: material '{}' references texture {}", key,
+           mat.textureIndex);
+    return INVALID_INDEX;
+}
+```
+
+## Scene wiring
+
+`Scene` now holds one store instead of four vectors:
+
+```cpp
+struct Scene {
+    resources::Store store{};
+    std::vector<light::Light> lights{};
+    std::vector<Transform> transforms{};
+    std::vector<frame::RenderItem> renderItems{};
+    Camera camera{};
+    float spinSpeed{0.8F};
+};
+```
+
+The per-scene `meshIndex`/`shaderIndex`/`materialIndex` fields are gone -- the
+handles live in `RenderItem`, where they are actually used. `scene::create` reads
+like a resource manifest:
+
+```cpp
+const std::size_t shaderIndex =
+    resources::load_shader(scene.store, config.vertexShaderPath, config.fragmentShaderPath);
+const std::size_t meshIndex = resources::load_mesh(scene.store, config.modelPath);
+const std::size_t textureIndex =
+    resources::create_texture(scene.store, "checker", checker, CHECKER_SIZE, CHECKER_SIZE);
+const std::size_t materialIndex =
+    resources::create_material(scene.store, "checker", checkerMaterial);
+```
+
+`draw` does not care that a store exists; it still sees spans:
+
+```cpp
+const frame::Resources frameResources{
+    .meshes = scene.store.meshes,
+    .shaders = scene.store.shaders,
+    .materials = scene.store.materials,
+    .textures = scene.store.textures,
+    .lights = scene.lights,
+};
+```
+
+`scene::destroy` is now one call to `resources::destroy` plus clearing the scene
+vectors, so GL cleanup cannot drift away from creation.
+
+## Verification
+
+- `DYNA rebuild` clean, no warnings.
+- A temporary self-check loaded each resource a second time and compared handles:
+  shader, mesh, texture, and material all returned their original indices (the
+  `KASSERT` did not fire), and the log showed exactly one creation line per
+  resource. The check was removed after it passed.
+- 3s smoke exits `124` and logs:
+  `Scene resources: 1 shaders, 1 meshes, 1 textures, 1 materials, 3 lights`.
+- Screenshots at two spin times are unchanged from Part 18.
+
+## Deliberately deferred
+
+- No removal/unload or reference counting; resources live for the scene's
+  lifetime. Indices stay stable precisely because nothing is removed.
+- No hot reload or file watching, no async loading, and textures are still
+  procedural -- a `load_texture(path)` with `stb_image` is the natural next
+  loader.
+- Materials are keyed by name but not yet loaded from `.mtl` files; shaders are
+  pair-keyed rather than by a named pipeline.

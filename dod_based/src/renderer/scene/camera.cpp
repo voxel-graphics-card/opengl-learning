@@ -39,7 +39,7 @@ auto view_projection(const Camera &camera, float aspect) -> glm::mat4 {
 void look(Camera &camera, double deltaX, double deltaY) noexcept {
     camera.yaw -= static_cast<float>(deltaX) * LOOK_SENSITIVITY;
     // Screen Y grows downward, so dragging down (deltaY > 0) looks down.
-    camera.pitch = std::clamp(camera.pitch - static_cast<float>(deltaY) * LOOK_SENSITIVITY,
+    camera.pitch = std::clamp(camera.pitch - (static_cast<float>(deltaY) * LOOK_SENSITIVITY),
                               -MAX_PITCH, MAX_PITCH);
 }
 

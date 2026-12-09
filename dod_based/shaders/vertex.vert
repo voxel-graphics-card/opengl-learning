@@ -12,6 +12,7 @@ uniform mat3 uNormalMatrix;
 layout (location = 0) out vec3 v3_outColor;
 layout (location = 1) out vec3 v3_outNormal;
 layout (location = 2) out vec2 v2_outUV;
+layout (location = 3) out vec3 v3_outWorldPosition;
 
 void main()
 {
@@ -21,4 +22,5 @@ void main()
     v3_outColor = v3_inColor;
     v3_outNormal = uNormalMatrix * v3_inNormal;
     v2_outUV = v2_inUV;
+    v3_outWorldPosition = worldPosition.xyz;
 }

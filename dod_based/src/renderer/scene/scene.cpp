@@ -4,7 +4,6 @@
 #include <vector>
 
 #include "../../core/logging/logger.hpp"
-#include "../model/model.hpp"
 
 namespace renderer::scene {
 
@@ -42,27 +41,63 @@ constexpr unsigned char CHECKER_DARK = 45;
 auto create(Scene &scene, const Config &config) -> bool {
     scene = Scene{};
 
-    scene.shaders.push_back(shader::create(config.vertexShaderPath, config.fragmentShaderPath));
-    if (!shader::valid(scene.shaders.front())) {
+    const std::size_t shaderIndex =
+        resources::load_shader(scene.store, config.vertexShaderPath, config.fragmentShaderPath);
+    if (shaderIndex == resources::INVALID_INDEX) {
         KERROR("Shader program initialization failed");
         return false;
     }
 
-    const model::Data modelData = model::load(config.modelPath);
-    if (modelData.vertices.empty() || modelData.indices.empty()) {
-        KERROR("Model has no geometry: {}", config.modelPath);
+    const std::size_t meshIndex = resources::load_mesh(scene.store, config.modelPath);
+    if (meshIndex == resources::INVALID_INDEX) {
+        KERROR("Model initialization failed");
         return false;
     }
 
-    KINFO("Uploading model mesh");
-    scene.meshes.push_back(mesh::create(modelData.vertices, modelData.indices));
-
     const std::vector<unsigned char> checker = make_checkerboard();
-    scene.textures.push_back(texture::create_from_rgba(checker, CHECKER_SIZE, CHECKER_SIZE));
-    if (!texture::valid(scene.textures.front())) {
+    const std::size_t textureIndex =
+        resources::create_texture(scene.store, "checker", checker, CHECKER_SIZE, CHECKER_SIZE);
+    if (textureIndex == resources::INVALID_INDEX) {
         KERROR("Texture creation failed");
         return false;
     }
+
+    const material::Material checkerMaterial{
+        .textureIndex = textureIndex,
+        .tint = glm::vec3{1.0F},
+        .ambient = glm::vec3{0.12F},
+        .shininess = 24.0F,
+        .specularStrength = 0.5F,
+    };
+    const std::size_t materialIndex =
+        resources::create_material(scene.store, "checker", checkerMaterial);
+    if (materialIndex == resources::INVALID_INDEX) {
+        KERROR("Material creation failed");
+        return false;
+    }
+
+    // Warm key + cool fill (directional) plus a warm point accent.
+    scene.lights = {
+        {.type = light::Type::Directional,
+         .position = glm::vec3{0.0F},
+         .direction = glm::normalize(glm::vec3{-0.5F, -0.5F, -0.7F}),
+         .color = glm::vec3{1.00F, 0.97F, 0.90F},
+         .intensity = 1.0F},
+        {.type = light::Type::Directional,
+         .position = glm::vec3{0.0F},
+         .direction = glm::normalize(glm::vec3{0.7F, -0.3F, 0.3F}),
+         .color = glm::vec3{0.30F, 0.42F, 0.60F},
+         .intensity = 1.0F},
+        {.type = light::Type::Point,
+         .position = glm::vec3{1.8F, 2.2F, 1.2F},
+         .direction = glm::vec3{0.0F},
+         .color = glm::vec3{1.00F, 0.75F, 0.45F},
+         .intensity = 0.7F},
+    };
+
+    KINFO("Scene resources: {} shaders, {} meshes, {} textures, {} materials, {} lights",
+          scene.store.shaders.size(), scene.store.meshes.size(), scene.store.textures.size(),
+          scene.store.materials.size(), scene.lights.size());
 
     scene.transforms = {
         {.position = glm::vec3{0.0F},
@@ -70,9 +105,9 @@ auto create(Scene &scene, const Config &config) -> bool {
          .scale = glm::vec3{1.0F}},
     };
 
-    scene.renderItems.push_back({.meshIndex = scene.meshIndex,
-                                 .shaderIndex = scene.shaderIndex,
-                                 .textureIndex = 0,
+    scene.renderItems.push_back({.meshIndex = meshIndex,
+                                 .shaderIndex = shaderIndex,
+                                 .materialIndex = materialIndex,
                                  .model = matrix(scene.transforms.at(0))});
 
     return true;
@@ -87,24 +122,21 @@ void update(Scene &scene, double time) {
 }
 
 void draw(Scene &scene, float aspect) {
-    frame::draw_items(scene.renderItems, scene.meshes, scene.shaders, scene.textures,
-                      view_projection(scene.camera, aspect));
+    const frame::Resources frameResources{
+        .meshes = scene.store.meshes,
+        .shaders = scene.store.shaders,
+        .materials = scene.store.materials,
+        .textures = scene.store.textures,
+        .lights = scene.lights,
+    };
+    frame::draw_items(scene.renderItems, frameResources, view_projection(scene.camera, aspect),
+                      scene.camera.position);
 }
 
 void destroy(Scene &scene) noexcept {
-    for (auto &meshData : scene.meshes) {
-        mesh::destroy(meshData);
-    }
-    for (auto &program : scene.shaders) {
-        shader::destroy(program);
-    }
-    for (auto &textureData : scene.textures) {
-        texture::destroy(textureData);
-    }
+    resources::destroy(scene.store);
 
-    scene.meshes.clear();
-    scene.shaders.clear();
-    scene.textures.clear();
+    scene.lights.clear();
     scene.transforms.clear();
     scene.renderItems.clear();
 }
