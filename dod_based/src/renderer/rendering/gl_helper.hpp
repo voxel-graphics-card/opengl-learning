@@ -36,4 +36,9 @@ void clearMask(GLbitfield mask);
 
 void drawElements(GLuint vaoId, GLuint eboId, GLenum primitiveMode, GLsizei count);
 
+// DSA texture management. All raw texture calls route through these too.
+[[nodiscard]] auto createTexture2D(int width, int height, const void *pixels) -> GLuint;
+void destroyTexture(GLuint textureId);
+void bindTextureUnit(GLuint unit, GLuint textureId);
+
 }

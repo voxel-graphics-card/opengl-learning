@@ -10,12 +10,13 @@ namespace renderer::scene {
 
 struct Transform {
     glm::vec3 position{0.0F};
+    glm::vec3 rotation{0.0F};
     glm::vec3 scale{1.0F};
 };
 
 [[nodiscard]] auto matrix(const Transform &transform) -> glm::mat4;
 
-// Pulse every transform's uniform scale between minScale and maxScale.
-void update_pulse(std::span<Transform> transforms, double time, float minScale, float maxScale);
+// Spin every transform around its Y axis.
+void update_spin(std::span<Transform> transforms, double time, float radiansPerSecond);
 
 }  // namespace renderer::scene

@@ -75,6 +75,15 @@ void use(const Program &shader) {
     glUseProgram(shader.id);
 }
 
+void set_int(Program &shader, std::string_view name, int value) {
+    const GLint location = uniform_location(shader, name);
+    if (location == -1) {
+        KWARN("Uniform not found: {}", std::string(name));
+        return;
+    }
+    glUniform1i(location, value);
+}
+
 void set_vec4(Program &shader, std::string_view name, float x, float y, float z, float w) {
     const GLint location = uniform_location(shader, name);
     if (location == -1) {
@@ -82,6 +91,15 @@ void set_vec4(Program &shader, std::string_view name, float x, float y, float z,
         return;
     }
     glUniform4f(location, x, y, z, w);
+}
+
+void set_mat3(Program &shader, std::string_view name, const glm::mat3 &mat) {
+    const GLint location = uniform_location(shader, name);
+    if (location == -1) {
+        KWARN("Uniform not found: {}", std::string(name));
+        return;
+    }
+    glUniformMatrix3fv(location, 1, GL_FALSE, glm::value_ptr(mat));
 }
 
 void set_mat4(Program &shader, std::string_view name, const glm::mat4 &mat) {

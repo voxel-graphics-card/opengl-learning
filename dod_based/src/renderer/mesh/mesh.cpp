@@ -23,8 +23,9 @@ auto create(const std::vector<MeshVertex> &vertices, const std::vector<unsigned 
     mesh.ebo = index_buffer::create(indices.data(), static_cast<unsigned int>(indices.size()));
 
     BufferLayout layout(attribute("v3_inPosition", &MeshVertex::Position),
-                        attribute("v3_inColor", &MeshVertex::Color)
-                        /* , attribute("v3_inNormal", &MeshVertex::Normal) */);
+                        attribute("v3_inColor", &MeshVertex::Color),
+                        attribute("v3_inNormal", &MeshVertex::Normal),
+                        attribute("v2_inUV", &MeshVertex::UV));
 
     KASSERT(layout.getStride() == static_cast<GLsizei>(sizeof(MeshVertex)),
             "BufferLayout must describe every field of MeshVertex");

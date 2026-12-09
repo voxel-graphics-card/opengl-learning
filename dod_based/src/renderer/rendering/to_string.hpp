@@ -12,8 +12,24 @@ namespace renderer::frame {
 }  // namespace renderer::frame
 
 template <>
-struct std::formatter<renderer::frame::RenderItem> : std::formatter<std::string> {
-    auto format(const renderer::frame::RenderItem &item, std::format_context &context) const {
-        return std::formatter<std::string>::format(renderer::frame::to_string(item), context);
+struct std::formatter<renderer::frame::RenderItem> {
+    constexpr auto parse(std::format_parse_context &context) { return context.begin(); }
+
+    template <class FormatContext>
+    auto format(const renderer::frame::RenderItem &item, FormatContext &context) const {
+        auto out = context.out();
+
+        out = std::format_to(out, "RenderItem(meshIndex={}, shaderIndex={}, textureIndex={}",
+                             item.meshIndex, item.shaderIndex, item.textureIndex);
+
+        const glm::vec3 translation{item.model[3]};
+        const glm::vec3 scale{glm::length(glm::vec3{item.model[0]}),
+                              glm::length(glm::vec3{item.model[1]}),
+                              glm::length(glm::vec3{item.model[2]})};
+
+        return std::format_to(out,
+                              ", pos=({:.3f}, {:.3f}, {:.3f}), scale=({:.3f}, {:.3f}, {:.3f}))",
+                              translation.x, translation.y, translation.z, scale.x, scale.y,
+                              scale.z);
     }
 };

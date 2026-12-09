@@ -24,6 +24,10 @@ struct State {
 [[nodiscard]] auto init(State &gui, const Config &config, bool visible) -> bool;
 void shutdown(State &gui);
 
+// True only while the GUI is actually rendering and ImGui owns the mouse.
+// Checking visibility avoids a stale WantCaptureMouse after the GUI is hidden.
+[[nodiscard]] auto captures_mouse(const State &gui) -> bool;
+
 inline void set_visible(State &gui, bool visible) {
     if (gui.active) {
         gui.visible = visible;

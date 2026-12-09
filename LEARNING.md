@@ -491,17 +491,16 @@ It was kept and patched to the new path only so the build stayed green.
 
 ```cpp
 struct RenderItem {
-    const mesh::Mesh *mesh{nullptr};
-    shader::Program *shader{nullptr};  // non-const: uniform cache is written
+    std::size_t meshIndex{0};
+    std::size_t shaderIndex{0};
     glm::mat4 model{1.0F};
 };
 ```
 
-`draw_items(std::span<const RenderItem>)` is the system. It loops and calls
-`draw(item)`, which sets `uModel` and issues the draw. The vertex shader now applies
-`uModel`, so animation no longer rewrites vertex positions on the CPU.
-
-Why the shader pointer is non-const: `set_mat4` fills `uniformLocationCache`.
+`draw_items(std::span<const RenderItem>, span<Mesh>, span<Program>, viewProj)` is the
+system. It loops and calls `draw(item, ...)`, which looks the mesh/shader up by index,
+sets `uModel`, and issues the draw. The vertex shader now applies both `uModel` and
+`uViewProj`, so animation no longer rewrites vertex positions on the CPU.
 
 ## Transforms as data (step 1)
 
@@ -530,3 +529,502 @@ Acceptance for this step: same pulsing quad, mesh data untouched per frame, and
 
 Next: build render items from the transform array (`build_render_items`), then add a
 second transform/item so iteration is actually exercised.
+
+---
+
+# Part 13 -- DOD fork: first real 3D step
+
+## Hardcoded demo is gone
+
+`scene::create` no longer contains a vertex/index array or a list of hand-written
+transforms. It asks the model system for CPU arrays, uploads exactly one mesh, and
+places one transform at the origin.
+
+## Assimp model loading
+
+`renderer/model/model.hpp` exposes a single system:
+
+```cpp
+struct Data { std::vector<MeshVertex> vertices; std::vector<unsigned int> indices; };
+Data load(const char *path);
+```
+
+The implementation uses `Assimp::Importer` with `aiProcess_Triangulate`. Every `aiMesh`
+is flattened into the same CPU arrays (indices are offset by the current vertex count).
+The result is pure data; the model system does not know about VAOs, VBOs or shaders.
+(The cube asset already supplies normals, so no normal-generation postprocess is
+needed.)
+
+`asets/cube.obj` replaces the old `asets/cube.hpp` stub. It has four vertices per face
+so each face has its own normal. `*.obj` is normally ignored as compiler output, so
+the root `.gitignore` has an explicit `!/asets/*.obj` exception.
+
+Build note: the local (gitignored) `.power_builder.conf` now links `-lassimp`:
+
+```
+EXTRA_LIBS=-lGL -lglfw -lglad -limgui -lassimp
+```
+
+## Camera
+
+`renderer::scene::Camera` was initially plain `position`/`target`/`up` + FOV data.
+Part 14 replaces it with orbit parameters and adds mouse controls; the derived
+position still feeds `view_projection(camera, aspect)`, which returns
+`perspective * lookAt`. `scene::draw(scene, aspect)` builds it every frame and passes
+it to the renderer, which uploads it as `uViewProj` before drawing.
+
+## Transform rotation
+
+`Transform` now has `position`, `rotation` (Euler radians) and `scale`.
+`matrix` is `translate * rotateY * rotateX * rotateZ * scale`. The update pass is now
+`update_spin(span<Transform>, time, radiansPerSecond)`, which writes `rotation.y`.
+Fixed X tilt plus the Y spin is enough to make the cube read as 3D.
+
+## Normals and depth
+
+`MeshVertex` gained `Normal`, and the buffer layout now lists three attributes:
+position, color, normal. Part 14 replaces the initial `mat3(uModel)` normal transform
+with an inverse-transpose `uNormalMatrix`; the fragment shader does a tiny
+directional-light calculation:
+
+```glsl
+float ambient = 0.25;
+float diffuse = max(dot(normal, lightDirection), 0.0);
+outColor = vec4(v3_inColor * (ambient + diffuse), 1.0);
+```
+
+Depth testing was already enabled in `window::create` (`glEnable(GL_DEPTH_TEST)`), and
+the frame loop already cleared `GL_DEPTH_BUFFER_BIT`; with perspective and a real cube
+those settings finally matter.
+
+## Acceptance
+
+- `DYNA rebuild` links Assimp and passes.
+- Runtime log confirms `Loaded ../asets/cube.obj: ... vertices, ... indices`.
+- 2s smoke run exits via timeout (`124`), i.e. it did not crash.
+- One spinning cube with visible face shading, one camera, no hardcoded mesh data.
+
+Next: texture coordinates + a texture, or a small automatic orbit camera. Keep
+`RenderItem` immediate-mode until batching actually earns its complexity.
+
+---
+
+# Part 14 -- DOD fork: orbit camera, mouse input, correctness
+
+## Camera as orbit data
+
+The camera no longer stores a world-space `position`. It stores the orbit values and
+derives the eye position:
+
+```cpp
+struct Camera {
+    glm::vec3 target{0.0F};
+    glm::vec3 up{0.0F, 1.0F, 0.0F};
+    float yaw{0.571F};
+    float pitch{0.423F};
+    float distance{3.65F};
+    float fovDegrees{45.0F};
+    float nearPlane{0.1F};
+    float farPlane{100.0F};
+};
+```
+
+```text
+eye = target + distance * (
+    cos(pitch) * sin(yaw),
+    sin(pitch),
+    cos(pitch) * cos(yaw))
+```
+
+`pitch` is clamped to just below ±90° so `lookAt` cannot degenerate. `distance` is
+clamped to `[1.5, 20]`. `reset(camera)` is just `camera = Camera{}`.
+
+The renderer still only receives deltas/scroll through systems:
+
+```cpp
+void orbit(Camera&, double deltaX, double deltaY) noexcept;
+void zoom(Camera&, double scrollY) noexcept;
+void reset(Camera&) noexcept;
+```
+
+This keeps the renderer/scene layer independent of GLFW input.
+
+## Mouse input
+
+`input::mouse::State` mirrors the keyboard model:
+
+- `held` / `pressed` / `released` bitsets for buttons
+- cursor `x`, `y`
+- accumulated `deltaX`, `deltaY`
+- accumulated `scrollY`
+
+`begin_frame` resets the per-frame accumulators before `glfwPollEvents`;
+`end_frame` clears the button edges after systems consume them.
+
+Callbacks live in `input.cpp` and use the same window user pointer as the keyboard.
+`window::create` registers cursor position, mouse button, scroll and cursor-enter
+callbacks. ImGui's GLFW backend is initialized with callback installation enabled, so
+it chains the previous callbacks and both systems see the events.
+
+`handle_cursor_enter` clears `hasLastPosition` so re-entering the window does not
+produce a large one-frame delta.
+
+## Drag semantics
+
+`main.cpp` keeps a small `orbiting` flag:
+
+```cpp
+if (mouse::pressed(LEFT) && !gui::captures_mouse(gui))
+    orbiting = true;
+if (mouse::released(LEFT))
+    orbiting = false;
+if (orbiting && !gui::captures_mouse(gui))
+    scene::orbit(camera, mouse::delta_x(...), mouse::delta_y(...));
+```
+
+`ui::gui::captures_mouse` checks `gui.visible` as well as
+`ImGui::GetIO().WantCaptureMouse`. Without the visibility check, `WantCaptureMouse`
+can stay true after the GUI is hidden, permanently blocking the camera.
+
+Controls now:
+
+- left-drag: orbit
+- scroll: zoom
+- `R`: reset camera
+- `Space`: pause/resume cube spin
+
+## Correctness fixes
+
+### Normal matrix
+
+`mat3(model)` is only correct for rotation plus uniform scale. The renderer now sends
+the inverse transpose:
+
+```cpp
+const glm::mat3 model3{item.model};
+const glm::mat3 normalMatrix = std::abs(glm::determinant(model3)) > 1.0E-8F
+                                   ? glm::transpose(glm::inverse(model3))
+                                   : glm::mat3{1.0F};
+```
+
+`shader::set_mat3` uploads it as `uNormalMatrix`; the vertex shader uses
+`uNormalMatrix * v3_inNormal`.
+
+### Const-correct mesh span
+
+`draw` / `draw_items` take `std::span<const mesh::Mesh>`. The shader span stays mutable
+because `set_mat*` writes the uniform-location cache.
+
+### Framebuffer aspect
+
+`window::State` now tracks `framebufferWidth` / `framebufferHeight`. `main.cpp` uses
+those for aspect instead of the window/screen size, which is the correct choice on
+HiDPI displays.
+
+### Delta time and pause
+
+The loop uses a clamped delta:
+
+```cpp
+const double rawDt = now - previousTime;
+const auto dt = float(std::clamp(rawDt, 0.0, 0.1));
+previousTime = now;
+elapsedTime += rawDt;
+
+if (!paused) {
+    spinTime += double(dt);
+}
+scene::update(scene, spinTime);
+```
+
+The clamped `dt` feeds the spin; the raw delta feeds elapsed time. Using
+accumulated spin time instead of absolute `glfwGetTime()` makes pause/resume
+seamless and avoids a jump after a long pause or window drag.
+
+### Asset config
+
+`scene::Config` carries the default asset and shader paths:
+
+```cpp
+struct Config {
+    const char *modelPath{"../asets/cube.obj"};
+    const char *vertexShaderPath{"shaders/vertex.vert"};
+    const char *fragmentShaderPath{"shaders/fragment.frag"};
+};
+```
+
+`main.cpp` calls `scene::create(scene)`; custom paths remain possible by passing a
+different config.
+
+## Verification
+
+- `DYNA rebuild`: links Assimp and passes.
+- Camera math test: default eye is `(1.8, 1.5, 2.8)`, pitch and distance clamp,
+  `view_projection` is finite.
+- Mouse state test: deltas accumulate, press/release edges clear, scroll resets on
+  `begin_frame`.
+- 2s runtime smoke: model and shaders load, no missing uniforms, exit `124`.
+
+## Deliberately deferred
+
+- `uViewProj` is still uploaded per render item. That is redundant with one shader but
+  not incorrect; the real fix is grouping render items by shader, i.e. a render queue.
+- MSAA, gamma correction, richer lighting, a floor/grid, and textures are visual
+  steps, not part of this camera/correctness pass.
+- Model loader still only triangulates; assets lacking normals would need
+  `aiProcess_GenSmoothNormals` or `aiProcess_GenNormals`.
+
+---
+
+# Part 15 -- DOD fork: textures and UVs
+
+## UVs are just another vertex attribute
+
+`MeshVertex` gained a `glm::vec2 UV`, and `mesh::create` adds it to the layout:
+
+```cpp
+BufferLayout layout(attribute("v3_inPosition", &MeshVertex::Position),
+                    attribute("v3_inColor", &MeshVertex::Color),
+                    attribute("v3_inNormal", &MeshVertex::Normal),
+                    attribute("v2_inUV", &MeshVertex::UV));
+```
+
+The important gotcha: `attachLayoutToVAO` assigns **`location = 0, 1, 2, ...` positionally**
+in layout order. The names are only for logging. So the vertex shader must use
+`layout(location = 3) in vec2 v2_inUV;` -- it is the fourth attribute, not because of
+the name. The `KASSERT(stride == sizeof(MeshVertex))` still catches a forgotten field.
+
+The OBJ now has one shared UV square reused by every face in local
+`(bottom-left, bottom-right, top-right, top-left)` order:
+
+```text
+vt 0 0
+vt 1 0
+vt 1 1
+vt 0 1
+```
+
+Faces switched from `f v//vn` to `f v/vt/vn`. The loader reads them like normals:
+
+```cpp
+glm::vec2 uv{0.0F, 0.0F};
+if (source.HasTextureCoords(0) && source.mTextureCoords[0] != nullptr) {
+    const aiVector3D &sourceUv = source.mTextureCoords[0][i];
+    uv = glm::vec2{sourceUv.x, sourceUv.y};
+}
+```
+
+The default vertex color is now white, so the texture shows true colors and the
+vertex color remains available as a tint.
+
+## Texture as plain data
+
+`renderer::texture::Texture` is a DSA handle plus dimensions, mirroring the mesh and
+shader structs:
+
+```cpp
+struct Texture {
+    GLuint id{0};
+    int width{0};
+    int height{0};
+};
+```
+
+The raw GL calls live in `GLHelper` like every other GPU resource:
+
+```cpp
+glCreateTextures(GL_TEXTURE_2D, 1, &id);
+glTextureStorage2D(id, levels, GL_RGBA8, width, height);
+glTextureSubImage2D(id, 0, 0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+glTextureParameteri(id, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+glTextureParameteri(id, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+glTextureParameteri(id, GL_TEXTURE_WRAP_S, GL_REPEAT);
+glTextureParameteri(id, GL_TEXTURE_WRAP_T, GL_REPEAT);
+glGenerateTextureMipmap(id);
+```
+
+`levels` is `floor(log2(max(width, height))) + 1`. If you ask for
+`GL_LINEAR_MIPMAP_LINEAR` but never allocate/generate mips, the texture is incomplete
+and samples black.
+
+To avoid an image dependency for the first pass, `scene.cpp` builds a 64x64
+checkerboard (8x8 cells) into RGBA bytes and uploads it. Swapping in `stb_image` later
+is just a different `create_from_*`.
+
+## Scene and renderer wiring
+
+The scene owns a contiguous texture array and a render item points at one:
+
+```cpp
+struct Scene { /* ... */ std::vector<texture::Texture> textures{}; };
+
+struct RenderItem {
+    std::size_t meshIndex{0};
+    std::size_t shaderIndex{0};
+    std::size_t textureIndex{0};
+    glm::mat4 model{1.0F};
+};
+```
+
+`draw_items` now takes `span<const texture::Texture>` next to the mesh/shader spans.
+`draw` range-checks all three indices, sets the sampler once, and binds the texture:
+
+```cpp
+shader::set_int(shaderData, "uTexture", 0);
+texture::bind(textures[item.textureIndex], 0);
+```
+
+`uTexture` is set with a new `shader::set_int` (`glUniform1i`). Binding uses
+`glBindTextureUnit(0, id)` (DSA), so it does not touch the `GL_TEXTURE0` global.
+
+## Shaders
+
+Vertex:
+
+```glsl
+layout (location = 3) in vec2 v2_inUV;
+layout (location = 2) out vec2 v2_outUV;
+// ...
+v2_outUV = v2_inUV;
+```
+
+Fragment:
+
+```glsl
+layout (location = 2) in vec2 v2_inUV;
+uniform sampler2D uTexture;
+// ...
+vec3 texel = texture(uTexture, v2_inUV).rgb;
+outColor = vec4(texel * v3_inColor * (ambient + diffuse), 1.0F);
+```
+
+## Verification
+
+- `DYNA rebuild` passes; new files are well under 350 lines.
+- `uv_test`: the loader reports `36` vertices with UVs spanning `(0,0)..(1,1)`.
+- 3s smoke run exits `124`, logs `Created texture 1 (64x64, 7 mip levels)`, and has
+  no `Uniform not found: uTexture`.
+- Screenshot confirms the checker is visible on every face with directional lighting.
+
+## Deliberately deferred
+
+- Textures are uploaded as `GL_RGBA8`; sRGB (`GL_SRGB8_ALPHA8`) and gamma correction
+  belong with the later color/lighting pass.
+- Real image loading via `stb_image` (`stbi_set_flip_vertically_on_load(true)`) can
+  replace the procedural checker without touching the renderer.
+- Sampler objects, anisotropic filtering, multiple textures/material atlases, and a
+  render queue remain future work.
+
+---
+
+# Part 16 -- DOD fork: free-fly (FPS) camera
+
+The orbit rig from Part 14 is replaced by a free-fly camera: the eye is now the
+primary data, and the view direction is derived from yaw/pitch.
+
+## Camera as plain data
+
+```cpp
+struct Camera {
+    glm::vec3 position{1.8F, 1.5F, 2.8F};
+    glm::vec3 up{0.0F, 1.0F, 0.0F};
+    float yaw{0.571F};     // radians, 0 looks toward -Z
+    float pitch{-0.424F};  // radians, positive looks up
+    float fovDegrees{45.0F};
+    float nearPlane{0.1F};
+    float farPlane{100.0F};
+    float moveSpeed{3.0F};
+    float boostMultiplier{3.0F};
+};
+```
+
+The defaults point from the old orbit eye `(1.8, 1.5, 2.8)` at the origin, so the
+initial framing is identical, but nothing orbits anymore.
+
+## Derived basis
+
+```cpp
+forward = (-cos(pitch) * sin(yaw), sin(pitch), -cos(pitch) * cos(yaw));
+right   = normalize(cross(forward, worldUp));
+```
+
+`yaw = 0, pitch = 0` gives `forward = (0, 0, -1)`, the standard OpenGL "into the
+screen" direction. `view_projection` is now:
+
+```cpp
+glm::lookAt(camera.position, camera.position + forward(camera), camera.up);
+```
+
+`pitch` is clamped to `+-1.55` rad so forward never becomes parallel to `up` and
+degenerates `lookAt`.
+
+## Look and move systems
+
+The scene layer still takes plain deltas, not GLFW events:
+
+```cpp
+void look(Camera&, double deltaX, double deltaY) noexcept;
+void move(Camera&, movementDirection, float distance) noexcept;
+void adjust_speed(Camera&, double scrollY) noexcept;
+void reset(Camera&) noexcept;
+```
+
+`movementDirection` is the enum started in the WIP stub, extended with `UP`/`DOWN`.
+`move` translates `position` along the derived basis.
+
+Look signs: screen Y grows downward, so `pitch -= deltaY` means drag down looks
+down; `yaw -= deltaX` means drag right looks right.
+
+## Input mapping (`main.cpp`)
+
+```text
+W / S        forward / backward (along the full view direction)
+A / D        strafe left / right
+E / Q        world up / down
+Shift        boost (x3)
+Left/Right drag   look
+Scroll       adjust move speed
+R            reset camera
+Space        pause cube spin
+G            toggle GUI
+```
+
+The main loop builds net axes and normalizes diagonal movement:
+
+```cpp
+const int activeAxes = (forwardAxis != 0) + (rightAxis != 0) + (upAxis != 0);
+const float step = speed * deltaTime / std::sqrt(float(activeAxes));
+```
+
+Because forward/right/up are orthonormal, dividing by `sqrt(n)` makes a two-axis
+diagonal exactly as fast as one axis. Movement is skipped when the GUI owns the
+mouse only for look/scroll; keys still drive the camera.
+
+Scroll speed is multiplicative and clamped:
+
+```cpp
+camera.moveSpeed = clamp(moveSpeed * pow(1.15, scrollY), 0.5F, 50.0F);
+```
+
+## Verification
+
+- `DYNA rebuild` passes with no warnings (the earlier unused `move` stub is now real).
+- `camera_test`: default forward points at the origin, `right` is unit and
+  perpendicular, pitch and speed clamp, forward movement matches the basis, reset
+  restores defaults, and the view matrix is finite.
+- Injected a real `W` key via XTest for ~450 ms; the screenshot shows the cube
+  visibly larger, confirming the input-to-camera path.
+- 3s smoke run exits `124` with shaders/model/texture loaded and no missing uniforms.
+
+## Deliberately deferred
+
+- No cursor capture / infinite mouse look; looking requires holding a mouse button
+  so ImGui keeps working.
+- No smoothing/inertia, no collision, no ground clamp, no FOV zoom (scroll changes
+  speed instead).
+- Yaw is not wrapped; it only matters after extremely long continuous spinning.
+
+---
+
+Continue from here: shadow mapping, a floor/grid for depth cues, or a simple
+PBR/lighting pass would all build naturally on this camera.

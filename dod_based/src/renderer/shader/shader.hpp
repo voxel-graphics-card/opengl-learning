@@ -18,7 +18,9 @@ struct Program {
 [[nodiscard]] auto create(const char *vertexPath, const char *fragmentPath) -> Program;
 void destroy(Program &shader) noexcept;
 void use(const Program &shader);
+void set_int(Program &shader, std::string_view name, int value);
 void set_vec4(Program &shader, std::string_view name, float x, float y, float z, float w);
+void set_mat3(Program &shader, std::string_view name, const glm::mat3 &mat);
 void set_mat4(Program &shader, std::string_view name, const glm::mat4 &mat);
 [[nodiscard]] auto valid(const Program &shader) noexcept -> bool;
 

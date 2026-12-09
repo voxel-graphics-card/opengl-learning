@@ -37,7 +37,7 @@ Or use the platform build script if you are on Windows:
 build.bat
 ```
 
-The fork uses the same dependencies as the main project (OpenGL 4.5, GLFW, GLAD, GLM, ImGui, C++23).
+The fork uses the same dependencies as the main project (OpenGL 4.5, GLFW, GLAD, GLM, ImGui, Assimp, C++23).
 
 ## Suggested DOD exercises
 

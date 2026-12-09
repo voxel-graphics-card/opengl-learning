@@ -1,6 +1,9 @@
 #include "gl_helper.hpp"
 #include "../../core/logging/logger.hpp"
 
+#include <algorithm>
+#include <cmath>
+
 namespace GLHelper {
 
 auto createAndUploadBuffer([[maybe_unused]] GLenum target, size_t sizeBytes, const void *data,
@@ -185,5 +188,33 @@ void drawElements(GLuint vaoId, GLuint eboId, GLenum primitiveMode, GLsizei coun
     glDrawElements(primitiveMode, count, GL_UNSIGNED_INT, nullptr);
     /* glBindVertexArray(0); */
 }
+
+auto createTexture2D(int width, int height, const void *pixels) -> GLuint {
+    GLuint id{0};
+    glCreateTextures(GL_TEXTURE_2D, 1, &id);
+
+    const int maxDimension = std::max(width, height);
+    const GLsizei levels = static_cast<GLsizei>(std::floor(std::log2(maxDimension))) + 1;
+
+    glTextureStorage2D(id, levels, GL_RGBA8, width, height);
+    glTextureSubImage2D(id, 0, 0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+
+    glTextureParameteri(id, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTextureParameteri(id, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTextureParameteri(id, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTextureParameteri(id, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    glGenerateTextureMipmap(id);
+
+    KDEBUG("Created texture {} ({}x{}, {} mip levels)", id, width, height, levels);
+    return id;
+}
+
+void destroyTexture(GLuint textureId) {
+    if (textureId != 0) {
+        glDeleteTextures(1, &textureId);
+    }
+}
+
+void bindTextureUnit(GLuint unit, GLuint textureId) { glBindTextureUnit(unit, textureId); }
 
 }

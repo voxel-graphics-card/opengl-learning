@@ -44,4 +44,9 @@ void shutdown(State &gui) {
     gui.visible = false;
 }
 
+auto captures_mouse(const State &gui) -> bool {
+    return gui.active && gui.visible && ImGui::GetCurrentContext() != nullptr &&
+           ImGui::GetIO().WantCaptureMouse;
+}
+
 }  // namespace ui::gui

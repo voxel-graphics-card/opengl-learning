@@ -18,6 +18,11 @@ void testFrame(debug_ui_config &config) {
                                config.itemText.data() + config.itemText.size());
     }
 
+    if (!config.cameraText.empty()) {
+        ImGui::TextUnformatted(config.cameraText.data(),
+                               config.cameraText.data() + config.cameraText.size());
+    }
+
     ImGui::SliderFloat("font_size", &config.font_scale, 1.0f, 10.0f);
 
     ImGui::SetWindowFontScale(config.font_scale);

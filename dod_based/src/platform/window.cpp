@@ -19,8 +19,14 @@ void framebuffer_size_callback(GLFWwindow *window, int width, int height) {
 
     auto *self = static_cast<State *>(glfwGetWindowUserPointer(window));
     if (self != nullptr) {
-        self->width = width;
-        self->height = height;
+        int windowWidth{0};
+        int windowHeight{0};
+        glfwGetWindowSize(window, &windowWidth, &windowHeight);
+
+        self->width = windowWidth;
+        self->height = windowHeight;
+        self->framebufferWidth = width;
+        self->framebufferHeight = height;
     }
 }
 
@@ -82,11 +88,22 @@ auto create(State &window, int width, int height, const char *title) -> bool {
     int framebufferWidth{0};
     int framebufferHeight{0};
     glfwGetFramebufferSize(window.handle, &framebufferWidth, &framebufferHeight);
+    window.framebufferWidth = framebufferWidth;
+    window.framebufferHeight = framebufferHeight;
     glViewport(0, 0, framebufferWidth, framebufferHeight);
 
     glfwSetWindowUserPointer(window.handle, &window);
     glfwSetFramebufferSizeCallback(window.handle, framebuffer_size_callback);
     glfwSetKeyCallback(window.handle, input::glfw_key_callback);
+    glfwSetCursorPosCallback(window.handle, input::glfw_cursor_position_callback);
+    glfwSetMouseButtonCallback(window.handle, input::glfw_mouse_button_callback);
+    glfwSetScrollCallback(window.handle, input::glfw_scroll_callback);
+    glfwSetCursorEnterCallback(window.handle, input::glfw_cursor_enter_callback);
+
+    double cursorX{0.0};
+    double cursorY{0.0};
+    glfwGetCursorPos(window.handle, &cursorX, &cursorY);
+    input::mouse::init(window.input.mouse, cursorX, cursorY);
 
     return true;
 }
@@ -123,5 +140,9 @@ auto native(const State &window) -> GLFWwindow * { return window.handle; }
 auto width(const State &window) -> int { return window.width; }
 
 auto height(const State &window) -> int { return window.height; }
+
+auto framebuffer_width(const State &window) -> int { return window.framebufferWidth; }
+
+auto framebuffer_height(const State &window) -> int { return window.framebufferHeight; }
 
 }  // namespace platform::window

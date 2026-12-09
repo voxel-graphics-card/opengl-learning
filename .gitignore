@@ -8,6 +8,8 @@
 *.exe
 *.o
 *.obj
+# Our model assets use the OBJ extension too.
+!/asets/*.obj
 *.slo
 *.lo
 *.d

@@ -6,9 +6,9 @@
 struct MeshVertex {
     glm::vec3 Position{0.0F, 0.0F, 0.0F};
     glm::vec3 Color{0.0F, 0.0F, 0.0F};
-    /* glm::vec3 Normal{0.0F, 0.0F, 0.0F}; */
+    glm::vec3 Normal{0.0F, 0.0F, 1.0F};
+    glm::vec2 UV{0.0F, 0.0F};
     /*
-    glm::vec2 UV; // texture coordinates
     glm::uvec4 BoneIDs;
     glm::vec4 BoneWeights
     */
